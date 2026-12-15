@@ -1,21 +1,27 @@
-from flask import Flask, render_template, request
+
+from flask import Flask, render_template, request, jsonify, send_file
 import cv2
 import numpy as np
 import os
+from pathlib import Path
+from io import BytesIO
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 
-UPLOAD_FOLDER = "static/uploads"
-RESULT_FOLDER = "static/results"
+BASE_DIR = Path(__file__).resolve().parent
 
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(RESULT_FOLDER, exist_ok=True)
+UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
+RESULT_FOLDER = BASE_DIR / "static" / "results"
 
-# SSD Model Files
-prototxt = "MobileNetSSD_deploy.prototxt"
-model = "MobileNetSSD_deploy.caffemodel"
+UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+RESULT_FOLDER.mkdir(parents=True, exist_ok=True)
 
-net = cv2.dnn.readNetFromCaffe(prototxt, model)
+# Load MobileNetSSD model
+prototxt = BASE_DIR / "MobileNetSSD_deploy.prototxt"
+model = BASE_DIR / "MobileNetSSD_deploy.caffemodel"
+
+net = cv2.dnn.readNetFromCaffe(str(prototxt), str(model))
 
 CLASSES = [
     "background", "aeroplane", "bicycle", "bird", "boat",
@@ -24,6 +30,66 @@ CLASSES = [
     "pottedplant", "sheep", "sofa", "train", "tvmonitor"
 ]
 
+
+def detect_objects(image):
+
+    (h, w) = image.shape[:2]
+
+    blob = cv2.dnn.blobFromImage(
+        cv2.resize(image, (300, 300)),
+        0.007843,
+        (300, 300),
+        127.5
+    )
+
+    net.setInput(blob)
+    detections = net.forward()
+
+    for i in range(detections.shape[2]):
+
+        confidence = detections[0, 0, i, 2]
+
+        if confidence > 0.3:
+
+            idx = int(detections[0, 0, i, 1])
+
+            if idx < 0 or idx >= len(CLASSES):
+                continue
+
+            box = detections[0, 0, i, 3:7] * np.array(
+                [w, h, w, h]
+            )
+
+            startX, startY, endX, endY = box.astype("int")
+
+            startX = max(0, min(startX, w - 1))
+            endX = max(0, min(endX, w - 1))
+            startY = max(0, min(startY, h - 1))
+            endY = max(0, min(endY, h - 1))
+
+            label = f"{CLASSES[idx]} {confidence * 100:.1f}%"
+
+            cv2.rectangle(
+                image,
+                (startX, startY),
+                (endX, endY),
+                (0, 255, 0),
+                2
+            )
+
+            cv2.putText(
+                image,
+                label,
+                (startX, max(startY - 10, 20)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 255, 0),
+                2
+            )
+
+    return image
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
 
@@ -31,146 +97,72 @@ def index():
 
     if request.method == "POST":
 
-        file = request.files["image"]
+        file = request.files.get("image")
 
-        if file:
+        if file and file.filename:
 
-            filepath = os.path.join(
-                UPLOAD_FOLDER,
-                file.filename
-            )
+            filename = secure_filename(file.filename)
 
-            file.save(filepath)
+            filepath = UPLOAD_FOLDER / filename
 
-            image = cv2.imread(filepath)
+            file.save(str(filepath))
 
-            (h, w) = image.shape[:2]
+            image = cv2.imread(str(filepath))
 
-            blob = cv2.dnn.blobFromImage(
-                cv2.resize(image, (300, 300)),
-                0.007843,
-                (300, 300),
-                127.5
-            )
+            if image is not None:
 
-            net.setInput(blob)
+                image = detect_objects(image)
 
-            detections = net.forward()
+                result_image = "result_" + filename
 
-            for i in range(detections.shape[2]):
+                result_path = RESULT_FOLDER / result_image
 
-                confidence = detections[0, 0, i, 2]
-
-                if confidence > 0.3:
-
-                    idx = int(detections[0, 0, i, 1])
-
-                    box = detections[0, 0, i, 3:7] * np.array(
-                        [w, h, w, h]
-                    )
-
-                    (startX, startY, endX, endY) = box.astype("int")
-
-                    label = f"{CLASSES[idx]} {confidence:.2f}"
-
-                    cv2.rectangle(
-                        image,
-                        (startX, startY),
-                        (endX, endY),
-                        (0,255,0),
-                        2
-                    )
-
-                    cv2.putText(
-                        image,
-                        label,
-                        (startX, startY-10),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5,
-                        (0,255,0),
-                        2
-                    )
-
-            result_image = "result_" + file.filename
-
-            result_path = os.path.join(
-                RESULT_FOLDER,
-                result_image
-            )
-
-            cv2.imwrite(result_path, image)
+                cv2.imwrite(str(result_path), image)
 
     return render_template(
         "index.html",
         result_image=result_image
     )
+
+
+# Open browser-based webcam page
 @app.route("/webcam")
 def webcam():
 
-    cap = cv2.VideoCapture(0)
+    return render_template("webcam.html")
 
-    while True:
 
-        success, image = cap.read()
+# Receive webcam frames from browser and detect objects
+@app.route("/detect_frame", methods=["POST"])
+def detect_frame():
 
-        if not success:
-            break
+    file = request.files.get("frame")
 
-        (h, w) = image.shape[:2]
+    if not file:
+        return jsonify({"error": "No webcam frame received"}), 400
 
-        blob = cv2.dnn.blobFromImage(
-            cv2.resize(image, (300, 300)),
-            0.007843,
-            (300, 300),
-            127.5
-        )
+    frame_bytes = np.frombuffer(file.read(), np.uint8)
 
-        net.setInput(blob)
-        detections = net.forward()
+    image = cv2.imdecode(frame_bytes, cv2.IMREAD_COLOR)
 
-        for i in range(detections.shape[2]):
+    if image is None:
+        return jsonify({"error": "Invalid webcam frame"}), 400
 
-            confidence = detections[0, 0, i, 2]
+    image = detect_objects(image)
 
-            if confidence > 0.3:
+    success, encoded_image = cv2.imencode(
+        ".jpg",
+        image,
+        [cv2.IMWRITE_JPEG_QUALITY, 75]
+    )
 
-                idx = int(detections[0, 0, i, 1])
+    if not success:
+        return jsonify({"error": "Frame encoding failed"}), 500
 
-                box = detections[0, 0, i, 3:7] * np.array(
-                    [w, h, w, h]
-                )
-
-                (startX, startY, endX, endY) = box.astype("int")
-
-                label = f"{CLASSES[idx]}"
-
-                cv2.rectangle(
-                    image,
-                    (startX, startY),
-                    (endX, endY),
-                    (0,255,0),
-                    2
-                )
-
-                cv2.putText(
-                    image,
-                    label,
-                    (startX, startY-10),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    (0,255,0),
-                    2
-                )
-
-        cv2.imshow("Live Object Detection", image)
-
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
-
-    cap.release()
-    cv2.destroyAllWindows()
-
-    return "<h2>Webcam Closed</h2><a href='/'>Go Back</a>"
+    return send_file(
+        BytesIO(encoded_image.tobytes()),
+        mimetype="image/jpeg"
+    )
 
 
 if __name__ == "__main__":
