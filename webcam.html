@@ -1,0 +1,263 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Object Detection</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='styles.css') }}">
+    
+    <style>
+        .camera-section {
+            margin-top: 25px;
+        }
+
+        .camera-screen {
+            width: 100%;
+            max-width: 650px;
+            min-height: 250px;
+            background: #111;
+            border: 3px solid white;
+            border-radius: 18px;
+            object-fit: contain;
+        }
+
+        .camera-buttons {
+            margin: 20px 0;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        #status {
+            color: white;
+            margin: 15px;
+        }
+
+        #cameraOutput {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>📷 Live Object Detection</h1>
+
+    <p class="subtitle">
+        Real-time object detection using your webcam
+    </p>
+
+    <div class="camera-section">
+
+        <video id="cameraOutput"
+               autoplay
+               playsinline
+               muted></video>
+
+        <img id="processedFrame"
+             class="camera-screen"
+             alt="Live detection will appear here">
+
+        <canvas id="captureCanvas" style="display:none;"></canvas>
+
+        <div class="camera-buttons">
+
+            <button class="btn" id="startBtn" type="button">
+                Start Webcam
+            </button>
+
+            <button class="btn" id="stopBtn"
+                    type="button" disabled>
+                Stop Camera
+            </button>
+
+        </div>
+
+        <h3 id="status">Camera is not started.</h3>
+
+        <br>
+
+        <a href="/">
+            <button class="btn" type="button">
+                Back to Home
+            </button>
+        </a>
+
+    </div>
+
+</div>
+
+<script>
+
+const video = document.getElementById("cameraOutput");
+const canvas = document.getElementById("captureCanvas");
+const ctx = canvas.getContext("2d");
+
+const processedFrame = document.getElementById("processedFrame");
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const statusText = document.getElementById("status");
+
+let stream = null;
+let running = false;
+let processing = false;
+
+async function startCamera() {
+
+    try {
+
+        statusText.innerText = "Requesting camera permission...";
+
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                width: { ideal: 640 },
+                height: { ideal: 480 }
+            },
+            audio: false
+        });
+
+        video.srcObject = stream;
+
+        await video.play();
+
+        running = true;
+
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+
+        statusText.innerText = "Camera started. Detecting objects...";
+
+        detectLoop();
+
+    } catch (error) {
+
+        console.error(error);
+
+        statusText.innerText =
+            "Camera access failed. Please allow camera permission.";
+
+    }
+
+}
+
+
+async function detectLoop() {
+
+    if (!running || processing) return;
+
+    if (video.videoWidth === 0) {
+        setTimeout(detectLoop, 200);
+        return;
+    }
+
+    processing = true;
+
+    try {
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const blob = await new Promise(resolve => {
+            canvas.toBlob(resolve, "image/jpeg", 0.75);
+        });
+
+        if (!blob) {
+            throw new Error("Could not capture webcam frame");
+        }
+
+        const formData = new FormData();
+
+        formData.append("frame", blob, "webcam.jpg");
+
+        const response = await fetch("/detect_frame", {
+            method: "POST",
+            body: formData
+        });
+
+        if (!response.ok) {
+            throw new Error("Detection server error: " + response.status);
+        }
+
+        const resultBlob = await response.blob();
+
+        if (running) {
+
+            const imageURL = URL.createObjectURL(resultBlob);
+
+            const oldURL = processedFrame.dataset.url;
+
+            processedFrame.src = imageURL;
+            processedFrame.dataset.url = imageURL;
+
+            if (oldURL) {
+                URL.revokeObjectURL(oldURL);
+            }
+
+        }
+
+    } catch (error) {
+
+        console.error(error);
+
+        statusText.innerText = "Detection error: " + error.message;
+
+    } finally {
+
+        processing = false;
+
+        if (running) {
+            setTimeout(detectLoop, 250);
+        }
+
+    }
+
+}
+
+
+function stopCamera() {
+
+    running = false;
+
+    if (stream) {
+
+        stream.getTracks().forEach(track => track.stop());
+
+        stream = null;
+
+    }
+
+    video.srcObject = null;
+
+    if (processedFrame.dataset.url) {
+        URL.revokeObjectURL(processedFrame.dataset.url);
+        delete processedFrame.dataset.url;
+    }
+
+    processedFrame.removeAttribute("src");
+
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+
+    statusText.innerText = "Camera stopped.";
+
+}
+
+
+startBtn.addEventListener("click", startCamera);
+
+stopBtn.addEventListener("click", stopCamera);
+
+window.addEventListener("beforeunload", stopCamera);
+
+</script>
+
+</body>
+</html>
