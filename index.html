@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Object Detection</title>
+
+    <link rel="stylesheet"
+        href="{{ url_for('static', filename='styles.css') }}">
+</head>
+
+<body>
+<div class="particle" style="left:10%"></div>
+<div class="particle" style="left:20%"></div>
+<div class="particle" style="left:35%"></div>
+<div class="particle" style="left:50%"></div>
+<div class="particle" style="left:70%"></div>
+<div class="particle" style="left:85%"></div>
+<script>
+const glow=document.querySelector('.cursor-glow');
+
+document.addEventListener('mousemove',(e)=>{
+    glow.style.left=e.clientX+'px';
+    glow.style.top=e.clientY+'px';
+});
+</script>
+<div class="cursor-glow"></div>
+    <!-- Flying Papers -->
+    <div class="papers">
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+    </div>
+
+    <!-- Loader -->
+    <div id="loader">
+        <div class="scanner"></div>
+        <h2>AI is Detecting...</h2>
+    </div>
+
+    <!-- Main Card -->
+    <div class="container">
+
+        <h1>🚀 AI Object Detection</h1>
+
+        <p class="subtitle">
+            Upload an image and let AI detect objects instantly
+        </p>
+
+        <form method="POST" enctype="multipart/form-data">
+
+            <div class="upload-box">
+                <input type="file" name="image" required>
+            </div>
+
+            <button class="btn" type="submit">
+                Detect Objects
+            </button>
+<br><br>
+
+<a href="/webcam">
+    <button type="button" class="btn">
+        📷 Start Live Webcam Detection
+    </button>
+</a>
+
+        </form>
+
+        {% if result_image %}
+
+        <h2 class="result-title">
+            Detection Result
+        </h2>
+
+        <img class="result-image"
+            src="{{ url_for('static', filename='results/' + result_image) }}">
+
+        {% endif %}
+
+    </div>
+
+    <script>
+
+        document.querySelector("form").addEventListener("submit", function () {
+
+            document.body.classList.add("detecting");
+
+            document.getElementById("loader").style.display = "flex";
+
+        });
+
+    </script>
+
+</body>
+
+</html>
